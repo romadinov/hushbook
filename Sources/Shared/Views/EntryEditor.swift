@@ -235,6 +235,16 @@ struct EntryEditor: View {
             } else {
                 Button { draft.location = nil } label: { Label("Remove Location", systemImage: "location.slash") }
             }
+            if !store.markedStreaks.isEmpty {
+                Section("Mark this day for") {
+                    ForEach(store.markedStreaks) { streak in
+                        Toggle(isOn: Binding(get: { streak.isMarked(draft.date) },
+                                             set: { _ in store.toggleMark(streak, on: draft.date) })) {
+                            Label(streak.name, systemImage: streak.symbol)
+                        }
+                    }
+                }
+            }
             Divider()
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete Entry", systemImage: "trash") }
         } label: {

@@ -216,12 +216,14 @@ struct CalendarGrid: View {
 }
 
 private struct MonthGrid: View {
+    @Environment(DiaryStore.self) private var store
     let month: Date
     let days: [Date: [Entry]]
     let onSelectDay: (Date) -> Void
 
     var body: some View {
         let cal = Calendar.current
+        let marked = store.markedStreaks
         let count = cal.range(of: .day, in: .month, for: month)!.count
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
         let symbols = cal.veryShortWeekdaySymbols
@@ -239,8 +241,18 @@ private struct MonthGrid: View {
                         Color.clear.frame(height: 40)
                     } else {
                         let date = cal.date(byAdding: .day, value: day - 1, to: month)!
-                        DayCell(day: day, date: date, entries: days[date] ?? [])
+                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: marked.filter { $0.isMarked(date) }.map(\.symbol))
                             .onTapGesture { if days[date] != nil { onSelectDay(date) } }
+                            .contextMenu {
+                                // Mark the day for streaks that count marked days.
+                                if !marked.isEmpty && date <= .now {
+                                    ForEach(marked) { streak in
+                                        Toggle(isOn: Binding(get: { streak.isMarked(date) }, set: { _ in store.toggleMark(streak, on: date) })) {
+                                            Label(streak.name, systemImage: streak.symbol)
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -252,6 +264,7 @@ private struct DayCell: View {
     let day: Int
     let date: Date
     let entries: [Entry]
+    var marks: [String] = []   // symbols of the streaks this day is marked for
 
     var body: some View {
         let photo = entries.lazy.compactMap(\.photoIDs.first).first
@@ -269,6 +282,18 @@ private struct DayCell: View {
                 .foregroundStyle(entries.isEmpty ? (date > .now ? Color.secondary.opacity(0.5) : .primary) : .white)
         }
         .frame(width: 40, height: 40)
+        .overlay(alignment: .bottom) {
+            if !marks.isEmpty {
+                HStack(spacing: 1) {
+                    ForEach(marks.prefix(3).indices, id: \.self) { Image(systemName: marks[$0]) }
+                }
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 3).padding(.vertical, 1)
+                .background(Theme.accentDeep, in: Capsule())
+                .offset(y: 5)
+            }
+        }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
     }

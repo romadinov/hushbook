@@ -24,7 +24,11 @@ extension DiaryStore {
                             savings: .init(amount: 65, everyDays: 2, currency: "AUD"))
             pt.past = [Streak.Run(start: day(60), end: day(10))]
             save(pt)
-            save(Streak(name: "Morning run", symbol: "figure.walk", start: day(4)))
+            var run = Streak(name: "Morning run", symbol: "figure.walk", start: day(20), counting: .markedDays)
+            for ago in [0, 1, 3, 5, 8, 9, 12] { run.toggleMark(day(ago)) }
+            run.savings = .init(amount: 10, everyDays: 1, currency: "AUD")
+            save(run)
+            print("demo streaks: Pt \(pt.days()) days, \(pt.saved()) saved; Morning run \(run.days()) marked days, \(run.saved()) saved")
         }
         guard saved.isEmpty else { return }
         let samples: [(Int, String, [String], Bool, CGColor?)] = [

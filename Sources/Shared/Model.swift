@@ -60,13 +60,17 @@ struct AudioNote: Codable, Identifiable, Hashable, Sendable {
     var language: String?
 }
 
-/// Something counted in days in a row (e.g. "Pt"), optionally with the money it saves. Sealed and synced like an entry.
+/// Something counted in days (e.g. "Pt"), optionally with the money it saves. Sealed and synced like an entry.
+/// It counts either every day since its start, or only the days marked for it (from the calendar, an entry or its card).
 struct Streak: Codable, Identifiable, Hashable, Sendable {
+    enum Counting: String, Codable, Sendable { case everyDay, markedDays }
+
     /// An earlier run, ended by starting over.
     struct Run: Codable, Hashable, Sendable {
         var start: Date
         var end: Date
-        var days: Int { Streak.days(from: start, to: end) }
+        var marked: Int?      // marked days in the run, for a streak that counts marked days
+        var days: Int { marked ?? Streak.days(from: start, to: end) }
     }
     /// `amount` saved for every `everyDays` days in a row, e.g. $65 every 2 days.
     struct Savings: Codable, Hashable, Sendable {
@@ -82,6 +86,30 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
     var past: [Run] = []      // newest last
     var savings: Savings?
     var modified = Date()
+    var counting: Counting?   // nil: every day (streaks saved before marked days existed decode)
+    var marks: Set<String>?   // marked days as "yyyy-MM-dd" in the local calendar
+
+    var countsMarkedDays: Bool { counting == .markedDays }
+
+    static func dayKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    func isMarked(_ date: Date) -> Bool { marks?.contains(Self.dayKey(date)) ?? false }
+
+    mutating func toggleMark(_ date: Date) {
+        var set = marks ?? []
+        let key = Self.dayKey(date)
+        if set.contains(key) { set.remove(key) } else { set.insert(key) }
+        marks = set
+    }
+
+    /// Marked days from `from` to `to`, both included (the keys sort like dates).
+    private func marked(from: Date, to: Date) -> Int {
+        let (a, b) = (Self.dayKey(from), Self.dayKey(to))
+        return (marks ?? []).filter { $0 >= a && $0 <= b }.count
+    }
 
     /// Whole days between two moments, counted by calendar day: since yesterday is 1 day.
     static func days(from start: Date, to end: Date) -> Int {
@@ -89,7 +117,9 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
         return max(0, c.dateComponents([.day], from: c.startOfDay(for: start), to: c.startOfDay(for: end)).day ?? 0)
     }
 
-    func days(on now: Date = .now) -> Int { Self.days(from: start, to: now) }
+    func days(on now: Date = .now) -> Int {
+        countsMarkedDays ? marked(from: start, to: now) : Self.days(from: start, to: now)
+    }
     func best(on now: Date = .now) -> Int { max(days(on: now), past.map(\.days).max() ?? 0) }
     func saved(on now: Date = .now) -> Decimal { savings?.saved(days: days(on: now)) ?? 0 }
     /// This run plus every earlier one.
@@ -100,7 +130,9 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
 
     /// Ends the current run now and begins a new one.
     mutating func startOver(at now: Date = .now) {
-        past.append(Run(start: start, end: now))
+        // A day marked today belongs to the new run, not to both.
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now)!
+        past.append(Run(start: start, end: now, marked: countsMarkedDays ? marked(from: start, to: yesterday) : nil))
         start = now
     }
 }

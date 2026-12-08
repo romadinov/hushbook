@@ -23,7 +23,7 @@ struct StreaksView: View {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
                             ForEach(store.streaks) { streak in
-                                StreakCard(streak: streak, now: context.date)
+                                StreakCard(streak: streak, now: context.date) { store.toggleMark(streak, on: context.date) }
                                     .contentShape(RoundedRectangle(cornerRadius: 16))
                                     .onTapGesture { editing = streak }
                                     .contextMenu { menu(streak) }
@@ -41,6 +41,9 @@ struct StreaksView: View {
                             .foregroundStyle(Theme.accent)
                         }
                         .padding(16)
+                        #if os(iOS)
+                        .padding(.bottom, 90)   // clear of the search field at the bottom
+                        #endif
                     }
                 }
             }
@@ -79,6 +82,7 @@ struct StreaksView: View {
 private struct StreakCard: View {
     let streak: Streak
     let now: Date
+    let onMarkToday: () -> Void
 
     var body: some View {
         let days = streak.days(on: now)
@@ -102,8 +106,16 @@ private struct StreakCard: View {
                     }
                 }
             }
+            if streak.countsMarkedDays {
+                let marked = streak.isMarked(now)
+                Button(action: onMarkToday) {
+                    Label(marked ? "Marked Today" : "Mark Today", systemImage: marked ? "star.fill" : "star")
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
+            }
             HStack {
-                Text("Since \(streak.start, format: .dateTime.day().month(.abbreviated).year())")
+                Text("\(streak.countsMarkedDays ? "Counting from" : "Since") \(streak.start, format: .dateTime.day().month(.abbreviated).year())")
                 Spacer()
                 if !streak.past.isEmpty { Text("Best \(streak.best(on: now)) days") }
             }
@@ -146,17 +158,31 @@ private struct StreakEditor: View {
                     Picker("Symbol", selection: $streak.symbol) {
                         ForEach(Self.symbols, id: \.self) { Image(systemName: $0).tag($0) }
                     }
-                    DatePicker("Since", selection: $streak.start, in: ...Date.now, displayedComponents: .date)
+                }
+                Section {
+                    Picker("Counts", selection: Binding(get: { streak.counting ?? .everyDay },
+                                                        set: { streak.counting = $0 == .everyDay ? nil : $0 })) {
+                        Text("Every day").tag(Streak.Counting.everyDay)
+                        Text("Marked days").tag(Streak.Counting.markedDays)
+                    }
+                    .pickerStyle(.segmented)
+                    DatePicker(streak.countsMarkedDays ? "Counting from" : "Since", selection: $streak.start,
+                               in: ...Date.now, displayedComponents: .date)
+                } footer: {
+                    Text(streak.countsMarkedDays
+                         ? "Counts only the days you mark: with Mark Today, from an entry's menu, or by holding a day in the calendar (right-click on Mac)."
+                         : "Counts every day since the start, until you start over.")
                 }
                 Section {
                     Toggle("Count money saved", isOn: $tracksMoney)
                     if tracksMoney {
                         TextField("Amount", value: $amount, format: .currency(code: currency))
-                        Stepper("Every \(everyDays) day\(everyDays == 1 ? "" : "s")", value: $everyDays, in: 1...365)
+                        Stepper("Every \(everyDays) \(streak.countsMarkedDays ? "marked " : "")day\(everyDays == 1 ? "" : "s")",
+                                value: $everyDays, in: 1...365)
                     }
                 } footer: {
                     if tracksMoney, amount > 0 {
-                        Text("\(amount, format: .currency(code: currency)) for every \(everyDays == 1 ? "day" : "\(everyDays) days") in a row.")
+                        Text("\(amount, format: .currency(code: currency)) for every \(everyDays == 1 ? "day" : "\(everyDays) days")\(streak.countsMarkedDays ? " marked" : " in a row").")
                     }
                 }
                 if !streak.past.isEmpty {

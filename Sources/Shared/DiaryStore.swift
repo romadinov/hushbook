@@ -530,6 +530,15 @@ final class DiaryStore {
         if let i = streaks.firstIndex(where: { $0.id == s.id }) { streaks[i] = s } else { streaks.append(s) }
     }
 
+    /// Streaks that count the days marked for them.
+    var markedStreaks: [Streak] { streaks.filter(\.countsMarkedDays) }
+
+    func toggleMark(_ streak: Streak, on date: Date) {
+        guard var s = streaks.first(where: { $0.id == streak.id }) else { return }
+        s.toggleMark(date)
+        save(s)
+    }
+
     func delete(_ streak: Streak) {
         local.deleteStreak(streak.id)
         sync.enqueueDelete(RecordName.streak(streak.id))
