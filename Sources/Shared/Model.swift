@@ -112,9 +112,6 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
         let key = Self.dayKey(date)
         if set.contains(key) { set.remove(key) } else { set.insert(key) }
         marks = set
-        // Marking a day before the current run began moves its start back, unless that day belongs to an earlier run.
-        let day = Calendar.current.startOfDay(for: date)
-        if set.contains(key), day < start, past.last.map({ day >= $0.end }) ?? true { start = day }
     }
 
     /// Days still to go before the next amount is saved.
@@ -122,16 +119,6 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
         guard let savings else { return nil }
         let every = max(savings.everyDays, 1)
         return every - days() % every
-    }
-
-    /// The first day shown in the streak's calendar.
-    var earliestDay: Date {
-        var days = [start] + past.map(\.start)
-        let f = DateFormatter()
-        f.calendar = Calendar.current
-        f.dateFormat = "yyyy-MM-dd"
-        if let first = marks?.min(), let d = f.date(from: first) { days.append(d) }
-        return days.min() ?? start
     }
 
     /// Marked days from `from` to `to`, both included (the keys sort like dates).
@@ -147,7 +134,8 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
     }
 
     func days(on now: Date = .now) -> Int {
-        countsMarkedDays ? marked(from: start, to: now) : Self.days(from: start, to: now)
+        // Marked days have no start: every marked day counts, or since the last start over.
+        countsMarkedDays ? marked(from: past.isEmpty ? .distantPast : start, to: now) : Self.days(from: start, to: now)
     }
     func best(on now: Date = .now) -> Int { max(days(on: now), past.map(\.days).max() ?? 0) }
     func saved(on now: Date = .now) -> Decimal { savings?.saved(days: days(on: now)) ?? 0 }

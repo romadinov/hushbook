@@ -125,7 +125,7 @@ private struct StreakCard: View {
                 .tint(Theme.accent)
             }
             HStack {
-                Text("\(streak.countsMarkedDays ? "Counting from" : "Since") \(streak.start, format: .dateTime.day().month(.abbreviated).year())")
+                if !streak.countsMarkedDays { Text("Since \(streak.start, format: .dateTime.day().month(.abbreviated).year())") }
                 Spacer()
                 if !streak.past.isEmpty { Text("Best \(streak.best(on: now)) days") }
             }
@@ -176,11 +176,12 @@ private struct StreakEditor: View {
                         Text("Marked days").tag(Streak.Counting.markedDays)
                     }
                     .pickerStyle(.segmented)
-                    DatePicker(streak.countsMarkedDays ? "Counting from" : "Since", selection: $streak.start,
-                               in: ...Date.now, displayedComponents: .date)
+                    if !streak.countsMarkedDays {
+                        DatePicker("Since", selection: $streak.start, in: ...Date.now, displayedComponents: .date)
+                    }
                 } footer: {
                     Text(streak.countsMarkedDays
-                         ? "Counts only the days you mark: with Mark Today, from an entry's menu, or by holding a day in the calendar (right-click on Mac)."
+                         ? "Counts the days you mark: tap them in the streak's calendar, use Mark Today, or mark them from an entry's menu."
                          : "Counts every day since the start, until you start over.")
                 }
                 Section {
@@ -235,6 +236,7 @@ private struct StreakDetail: View {
     @State private var editing: Streak?
     @State private var confirmStartOver = false
     @State private var confirmDelete = false
+    @State private var month = Calendar.current.dateInterval(of: .month, for: .now)!.start
 
     var body: some View {
         NavigationStack {
@@ -245,11 +247,9 @@ private struct StreakDetail: View {
                         Text(streak.countsMarkedDays ? "Tap a day to mark it, or tap again to unmark it."
                                                      : "Every day since the start counts. To pick days yourself, choose Edit and set Counts to Marked days.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        LazyVStack(alignment: .leading, spacing: 28) {
-                            ForEach(months(streak), id: \.self) { month in
-                                StreakMonth(month: month, streak: streak) { store.toggleMark(streak, on: $0) }
-                            }
-                        }
+                        monthBar
+                        StreakMonth(month: month, streak: streak) { store.toggleMark(streak, on: $0) }
+                            .id(month)
                     }
                     .padding(20)
                 }
@@ -308,24 +308,28 @@ private struct StreakDetail: View {
                 }
             }
             HStack {
-                Text("\(streak.countsMarkedDays ? "Counting from" : "Since") \(streak.start, format: .dateTime.day().month(.abbreviated).year())")
+                if !streak.countsMarkedDays { Text("Since \(streak.start, format: .dateTime.day().month(.abbreviated).year())") }
                 if !streak.past.isEmpty { Spacer(); Text("Best \(streak.best()) days") }
             }
             .font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    /// Newest month first, back to the streak's first day.
-    private func months(_ streak: Streak) -> [Date] {
+    /// ‹ month › and Today: any month back, none after this one.
+    private var monthBar: some View {
         let cal = Calendar.current
-        let first = cal.dateInterval(of: .month, for: streak.earliestDay)!.start
-        var m = cal.dateInterval(of: .month, for: .now)!.start
-        var list: [Date] = []
-        while m >= first, list.count < 240 {
-            list.append(m)
-            m = cal.date(byAdding: .month, value: -1, to: m)!
+        let current = cal.dateInterval(of: .month, for: .now)!.start
+        return HStack(spacing: 16) {
+            Button { month = cal.date(byAdding: .month, value: -1, to: month)! } label: { Image(systemName: "chevron.left") }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+            Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.bold()).frame(maxWidth: .infinity)
+            Button { month = cal.date(byAdding: .month, value: 1, to: month)! } label: { Image(systemName: "chevron.right") }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .disabled(month >= current)
+            Button("Today") { month = current }.disabled(month == current)
         }
-        return list
+        .font(.title3)
+        .buttonStyle(.borderless)
     }
 }
 
@@ -343,11 +347,8 @@ private struct StreakMonth: View {
         let dates = (0..<count).map { cal.date(byAdding: .day, value: $0, to: month)! }
         let counted = dates.filter { streak.counts($0) }.count
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.bold())
-                Spacer()
-                if counted > 0 { Text("\(counted) day\(counted == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary) }
-            }
+            Text(counted == 0 ? "No days this month" : "\(counted) day\(counted == 1 ? "" : "s") this month")
+                .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
                 ForEach(ordered.indices, id: \.self) { i in
                     Text(ordered[i]).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
