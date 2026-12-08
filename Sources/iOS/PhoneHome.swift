@@ -28,6 +28,11 @@ struct PhoneHome: View {
                         header
                         EntriesMap(entries: visible) { path.append(.entry($0.id, isNew: false)) }
                     }
+                case .streaks:
+                    VStack(spacing: 0) {
+                        header
+                        StreaksView()
+                    }
                 default: grid
                 }
             }
@@ -38,7 +43,7 @@ struct PhoneHome: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { toolbar }
             .searchable(text: $search, prompt: "Search entries")
-            .overlay(alignment: .bottomTrailing) { if search.isEmpty { newEntryButton } }
+            .overlay(alignment: .bottomTrailing) { if search.isEmpty && layout != .streaks { newEntryButton } }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .entry(let id, let isNew):

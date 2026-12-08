@@ -62,6 +62,7 @@ targets:
       - Sources/Shared/Model.swift
       - Sources/Shared/LocalStore.swift
       - Sources/Shared/Location.swift
+      - Sources/Shared/Weather.swift
       - Sources/Shared/Inbox.swift
     settings:
       base:

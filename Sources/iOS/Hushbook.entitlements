@@ -16,5 +16,7 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.romadinov.hushbook</string>
 	</array>
+	<key>com.apple.developer.weatherkit</key>
+	<true/>
 </dict>
 </plist>

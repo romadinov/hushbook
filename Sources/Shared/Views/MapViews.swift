@@ -1,9 +1,11 @@
 import SwiftUI
 import MapKit
+import WeatherKit
 
-/// The small map in an entry: a pin and the place name. Tapping opens a larger, movable map.
+/// The small map in an entry: a pin, the place name and the weather. Tapping opens a larger, movable map.
 struct LocationCard: View {
     let location: EntryLocation
+    var weather: EntryWeather?
     var height: CGFloat = 150
     @State private var expanded = false
 
@@ -19,12 +21,17 @@ struct LocationCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture { expanded = true }
-            Label(location.title, systemImage: "mappin.and.ellipse")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 12) {
+                Label(location.title, systemImage: "mappin.and.ellipse").lineLimit(1)
+                Spacer(minLength: 0)
+                if let weather {
+                    Label(weather.title, systemImage: weather.symbol).lineLimit(1).fixedSize()
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
-        .sheet(isPresented: $expanded) { LocationDetail(location: location) }
+        .sheet(isPresented: $expanded) { LocationDetail(location: location, weather: weather) }
     }
 }
 
@@ -56,6 +63,7 @@ struct LocationRow: View {
 
 private struct LocationDetail: View {
     let location: EntryLocation
+    var weather: EntryWeather?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -64,6 +72,7 @@ private struct LocationDetail: View {
                                                             latitudinalMeters: 2000, longitudinalMeters: 2000))) {
                 Marker(location.shortTitle, coordinate: location.coordinate).tint(Theme.accent)
             }
+            .safeAreaInset(edge: .bottom) { if let weather { WeatherPanel(weather: weather) } }
             .navigationTitle(location.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -129,5 +138,46 @@ struct EntriesMap: View {
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .shadow(radius: 2, y: 1)
         }
+    }
+}
+
+/// The weather of an entry in detail, with the Apple Weather attribution WeatherKit requires.
+private struct WeatherPanel: View {
+    let weather: EntryWeather
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var attribution: WeatherAttribution?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: weather.symbol).font(.title2).symbolRenderingMode(.multicolor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(weather.title).font(.headline)
+                Text(details).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if let attribution {
+                VStack(alignment: .trailing, spacing: 2) {
+                    AsyncImage(url: colorScheme == .dark ? attribution.combinedMarkDarkURL : attribution.combinedMarkLightURL) {
+                        $0.resizable().scaledToFit()
+                    } placeholder: { Color.clear }
+                    .frame(height: 12)
+                    Link("Other data sources", destination: attribution.legalPageURL).font(.caption2)
+                }
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(12)
+        .task { attribution = try? await WeatherService.shared.attribution }
+    }
+
+    private var details: String {
+        var parts: [String] = []
+        if let h = weather.humidity { parts.append("Humidity \(h.formatted(.percent.precision(.fractionLength(0))))") }
+        if let w = weather.windKPH {
+            parts.append("Wind " + Measurement(value: w, unit: UnitSpeed.kilometersPerHour)
+                .formatted(.measurement(width: .abbreviated, usage: .wind, numberFormatStyle: .number.precision(.fractionLength(0)))))
+        }
+        return parts.joined(separator: " · ")
     }
 }

@@ -64,7 +64,7 @@ struct EntryEditor: View {
                     // The map sits at the bottom of the screen, not under the text, leaving room to write.
                     Spacer(minLength: 0)
                     if let location = draft.location {
-                        LocationCard(location: location, height: 85).padding(.horizontal, 28)
+                        LocationCard(location: location, weather: draft.weather, height: 85).padding(.horizontal, 28)
                     }
                 }
                 .padding(.bottom, 24)
@@ -94,7 +94,7 @@ struct EntryEditor: View {
                     // The map sits at the bottom of the screen, not under the text, leaving room to write.
                     Spacer(minLength: 0)
                     if let location = draft.location {
-                        LocationCard(location: location, height: 65).padding(.horizontal, 18)
+                        LocationCard(location: location, weather: draft.weather, height: 65).padding(.horizontal, 18)
                     }
                 }
                 .padding(.bottom, 16)
@@ -325,6 +325,7 @@ struct EntryEditor: View {
         guard let here = await LocationProvider.shared.current() else { return }
         let location = await EntryLocation.describe(here)
         if draft.location == nil { draft.location = location }
+        if draft.weather == nil, let weather = await EntryWeather.at(here) { draft.weather = weather }
     }
 
     private func startRecording() {

@@ -8,6 +8,7 @@ import CryptoKit
 ///     Hushbook/entries/<id>.json   EntryEnvelope (sealed entry)
 ///     Hushbook/photos/<id>.bin     sealed JPEG
 ///     Hushbook/audio/<id>.bin      sealed M4A voice note
+///     Hushbook/streaks/<id>.json   EntryEnvelope (sealed streak)
 ///     Hushbook/inbox/<id>.bin      quick note sealed to the drop box key, waiting for the next unlock
 ///     Hushbook/dropbox.pub         the drop box public key (see DropBox)
 ///     Hushbook/received/<hash>     note id for an external_id handed to hushbook-mcp (repeat calls make no duplicate)
@@ -30,7 +31,7 @@ final class LocalStore: @unchecked Sendable {
         if explicitRoot == nil, let demo = ProcessInfo.processInfo.environment["HUSHBOOK_DATA_DIR"] { dir = URL(fileURLWithPath: demo, isDirectory: true) }
         #endif
         root = dir
-        for dir in ["entries", "photos", "audio", "inbox", "received", "ck"] {
+        for dir in ["entries", "photos", "audio", "streaks", "inbox", "received", "ck"] {
             try? FileManager.default.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
         #if os(iOS)
@@ -93,6 +94,36 @@ final class LocalStore: @unchecked Sendable {
 
     func deleteEntry(_ id: UUID) {
         locked { try? FileManager.default.removeItem(at: entryURL(id)) }
+    }
+
+    // MARK: Streaks
+
+    private func streakURL(_ id: UUID) -> URL { root.appendingPathComponent("streaks/\(id.uuidString).json") }
+
+    func streakEnvelope(_ id: UUID) -> EntryEnvelope? {
+        locked { (try? Data(contentsOf: streakURL(id))).flatMap { try? decoder.decode(EntryEnvelope.self, from: $0) } }
+    }
+
+    func allStreakEnvelopes() -> [UUID: EntryEnvelope] {
+        locked {
+            let dir = root.appendingPathComponent("streaks")
+            var result: [UUID: EntryEnvelope] = [:]
+            for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+                guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+                      let data = try? Data(contentsOf: url),
+                      let env = try? decoder.decode(EntryEnvelope.self, from: data) else { continue }
+                result[id] = env
+            }
+            return result
+        }
+    }
+
+    func saveStreakEnvelope(_ env: EntryEnvelope, id: UUID) {
+        locked { write(try! encoder.encode(env), to: streakURL(id)) }
+    }
+
+    func deleteStreak(_ id: UUID) {
+        locked { try? FileManager.default.removeItem(at: streakURL(id)) }
     }
 
     // MARK: Photos
@@ -235,7 +266,7 @@ final class LocalStore: @unchecked Sendable {
     /// Every record this device holds, for re-uploading after the iCloud zone was lost or the account changed.
     func allRecordNames() -> [String] {
         var names = allEnvelopes().keys.map(RecordName.entry) + allPhotoIDs().map(RecordName.photo)
-            + allAudioIDs().map(RecordName.audio)
+            + allAudioIDs().map(RecordName.audio) + allStreakEnvelopes().keys.map(RecordName.streak)
         if loadVault() != nil { names.append(RecordName.vault) }
         return names
     }

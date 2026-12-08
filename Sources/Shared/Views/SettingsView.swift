@@ -53,11 +53,11 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Add location to new entries", isOn: $store.addLocation)
+                Toggle("Add location and weather to new entries", isOn: $store.addLocation)
             } header: {
                 Text("Location")
             } footer: {
-                Text("Stored encrypted inside the entry. Place names and maps come from Apple Maps, which sees the coordinates it looks up, not your entries.")
+                Text("Stored encrypted inside the entry. Place names and maps come from Apple Maps and the weather from Apple Weather; they see the coordinates looked up, not your entries.")
             }
 
             Section("Appearance") {

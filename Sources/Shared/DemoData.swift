@@ -1,8 +1,9 @@
 #if DEBUG
 import SwiftUI
+import CoreLocation
 
 /// Debug screenshots with a demo diary that never syncs:
-/// - Simulator: `SIMCTL_CHILD_HUSHBOOK_DEMO=list|calendar|media|editor|new|quicknote|quicknote-import`
+/// - Simulator: `SIMCTL_CHILD_HUSHBOOK_DEMO=list|calendar|media|editor|new|quicknote|quicknote-import|weather`
 /// - Mac: `HUSHBOOK_DEMO=list HUSHBOOK_DATA_DIR=/tmp/x HUSHBOOK_SNAPSHOT=/tmp/x.png Hushbook` (needs its own data folder)
 extension DiaryStore {
     static var demoMode: String? {
@@ -17,6 +18,14 @@ extension DiaryStore {
         if local.loadVault() == nil { await createDiary(password: "demo-demo") }
         else { _ = await unlock(password: "demo-demo") }
         if Self.demoMode?.hasPrefix("quicknote") == true { await demoQuickNote(); return }
+        if streaks.isEmpty {
+            let day = { (ago: Int) in Calendar.current.date(byAdding: .day, value: -ago, to: Calendar.current.startOfDay(for: .now))! }
+            var pt = Streak(name: "Pt", symbol: "leaf", start: day(10),
+                            savings: .init(amount: 65, everyDays: 2, currency: "AUD"))
+            pt.past = [Streak.Run(start: day(60), end: day(10))]
+            save(pt)
+            save(Streak(name: "Morning run", symbol: "figure.walk", start: day(4)))
+        }
         guard saved.isEmpty else { return }
         let samples: [(Int, String, [String], Bool, CGColor?)] = [
             (0, "Quiet morning\nCoffee on the balcony before anyone woke up. The light over the bay was soft and grey, and for once my head was quiet too.", ["morning", "gratitude"], true, CGColor(srgbRed: 0.2, green: 0.7, blue: 0.75, alpha: 1)),
@@ -36,8 +45,14 @@ extension DiaryStore {
             if ago % 2 == 0 || ago == 3 {
                 let p = places[ago % places.count]
                 e.location = EntryLocation(latitude: p.2, longitude: p.3, name: p.0, locality: p.1, country: "Australia")
+                if Self.demoMode != "weather" { e.weather = EntryWeather(celsius: 14 + Double(ago % 9), condition: ago % 3 == 0 ? "Partly Cloudy" : "Clear",
+                                         symbol: ago % 3 == 0 ? "cloud.sun" : "sun.max", humidity: 0.62, windKPH: 17) }
             }
             save(e)
+        }
+        if Self.demoMode == "weather" {   // located entries start without weather; the unlock fills it in
+            await addMissingWeather()
+            for e in saved { print("\(e.title): \(e.location?.shortTitle ?? "-") \(e.weather?.title ?? "-")") }
         }
     }
 
@@ -48,11 +63,15 @@ extension DiaryStore {
         let text = "Can't sleep\nWriting this without unlocking anything. It goes straight into the diary."
         if Self.demoMode == "quicknote-import" {
             let photo = Self.swatch(CGColor(srgbRed: 0.3, green: 0.6, blue: 0.9, alpha: 1)).flatMap { Images.normalized($0) }
-            let ok = await addQuickNote(text: text, photos: photo.map { [QuickNote.Photo(jpeg: $0)] } ?? [], location: nil)
+            let here = EntryLocation(latitude: -38.0057, longitude: 145.0868)   // bare coordinates, named and given weather on import
+            let ok = await addQuickNote(text: text, photos: photo.map { [QuickNote.Photo(jpeg: $0)] } ?? [], location: here)
             print("quick note sealed: \(ok), waiting: \(local.allQuickNotes().count)")
             _ = await unlock(password: "demo-demo")
             try? await Task.sleep(for: .seconds(1))
             print("after unlock waiting: \(local.allQuickNotes().count), top entry: \(entries.first?.title ?? "-") photos: \(entries.first?.photoIDs.count ?? 0)")
+            print("place: \(entries.first?.location?.title ?? "-"), weather now: \(entries.first?.weather?.title ?? "-")")
+            let past = await EntryWeather.at(CLLocation(latitude: here.latitude, longitude: here.longitude), on: .now.addingTimeInterval(-3 * 86400))
+            print("weather 3 days ago: \(past?.title ?? "-")")
         } else {
             QuickNoteDraft.shared.text = text
             QuickNoteDraft.shared.isPresented = true

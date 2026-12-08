@@ -15,6 +15,7 @@ final class DiaryStore {
 
     private(set) var phase: Phase
     private(set) var entries: [Entry] = []      // newest first; includes unsaved drafts
+    private(set) var streaks: [Streak] = []     // oldest first
     private(set) var unreadableCount = 0
     private(set) var photoRevision = 0          // bumped when photos arrive from iCloud
     private(set) var syncBusy = false
@@ -151,6 +152,7 @@ final class DiaryStore {
         phase = .unlocked
         Task { await importQuickNotes() }
         Task { await sync.syncNow() }
+        Task { await addMissingWeather() }
     }
 
     /// Counts lock events, so the lock screen offers Face ID / Touch ID automatically once per lock.
@@ -162,6 +164,7 @@ final class DiaryStore {
         lockTask?.cancel()
         key = nil
         entries = []
+        streaks = []
         imageCache.removeAllObjects()
         phase = .locked
     }
@@ -224,6 +227,7 @@ final class DiaryStore {
         }
         entries = list.sorted { $0.date > $1.date }
         unreadableCount = bad
+        streaks = local.allStreakEnvelopes().compactMap { openStreak($1, id: $0, key: key) }.sorted { $0.start < $1.start }
     }
 
     private func applyRemote(_ changes: SyncChanges) {
@@ -234,6 +238,11 @@ final class DiaryStore {
         for id in changes.entries {
             guard let env = local.envelope(id), let entry = decrypt(env, id: id, key: key) else { continue }
             upsert(entry)
+        }
+        streaks.removeAll { changes.deletedStreaks.contains($0.id) }
+        for id in changes.streaks {
+            guard let env = local.streakEnvelope(id), let streak = openStreak(env, id: id, key: key) else { continue }
+            if let i = streaks.firstIndex(where: { $0.id == id }) { streaks[i] = streak } else { streaks.append(streak) }
         }
     }
 
@@ -488,13 +497,67 @@ final class DiaryStore {
                 if let bare = location, bare.name == nil, bare.locality == nil {   // handed over as coordinates only
                     location = await EntryLocation.describe(CLLocation(latitude: bare.latitude, longitude: bare.longitude))
                 }
+                // The weather when the note was written, not when it's imported.
+                let weather = if let location {
+                    await EntryWeather.at(CLLocation(latitude: location.latitude, longitude: location.longitude), on: note.date)
+                } else { EntryWeather?.none }
                 guard self.key != nil else { return }
                 var entry = Entry(id: note.id, date: note.date, text: note.text, photoIDs: photoIDs,
-                                  created: note.date, modified: note.date, location: location)
+                                  created: note.date, modified: note.date, location: location, weather: weather)
                 entry.audio = audio
                 persist(entry)
             }
             local.deleteQuickNote(id)
+        }
+    }
+
+    // MARK: Streaks
+
+    private func openStreak(_ env: EntryEnvelope, id: UUID, key: SymmetricKey) -> Streak? {
+        guard let json = try? DiaryCrypto.open(env.sealed, key: key, id: RecordName.streak(id)) else { return nil }
+        return try? JSONDecoder().decode(Streak.self, from: json)
+    }
+
+    /// Adds or updates a streak.
+    func save(_ streak: Streak) {
+        guard let key else { return }
+        var s = streak
+        s.modified = .now
+        guard let json = try? JSONEncoder().encode(s),
+              let sealed = try? DiaryCrypto.seal(json, key: key, id: RecordName.streak(s.id)) else { return }
+        local.saveStreakEnvelope(EntryEnvelope(modified: s.modified, sealed: sealed), id: s.id)
+        sync.enqueueSave(RecordName.streak(s.id))
+        if let i = streaks.firstIndex(where: { $0.id == s.id }) { streaks[i] = s } else { streaks.append(s) }
+    }
+
+    func delete(_ streak: Streak) {
+        local.deleteStreak(streak.id)
+        sync.enqueueDelete(RecordName.streak(streak.id))
+        streaks.removeAll { $0.id == streak.id }
+    }
+
+    // MARK: Weather
+
+    @ObservationIgnored private var addingWeather = false
+    /// Entries Apple Weather had nothing for this session, so each unlock doesn't ask again.
+    @ObservationIgnored private var noWeather: Set<UUID> = []
+
+    /// Gives entries that have a place but no weather the weather at that place and time, from Apple Weather's
+    /// history (it goes back to August 2021). Only the coordinates and time are sent, never the entry.
+    func addMissingWeather() async {
+        guard addLocation, !addingWeather else { return }
+        addingWeather = true
+        defer { addingWeather = false }
+        let earliest = DateComponents(calendar: .current, year: 2021, month: 8, day: 1).date!
+        let pending = saved.filter { $0.location != nil && $0.weather == nil && $0.date >= earliest && !noWeather.contains($0.id) }
+        for item in pending {
+            guard key != nil, let location = item.location else { return }   // locked meanwhile
+            guard let weather = await EntryWeather.at(CLLocation(latitude: location.latitude, longitude: location.longitude),
+                                                      on: item.date) else { noWeather.insert(item.id); continue }
+            // Re-read: the entry may have been edited while the weather was fetched.
+            guard var current = entry(item.id), current.weather == nil else { continue }
+            current.weather = weather
+            save(current)
         }
     }
 
@@ -516,11 +579,12 @@ final class DiaryStore {
             importProgress = (i, items.count)
             guard key != nil else { break }   // locked mid-import
             if local.envelope(item.entry.id) != nil {
-                // Imported before locations were supported: add the location, keep everything else.
-                if let location = item.entry.location, var existing = entry(item.entry.id), existing.location == nil {
-                    existing.location = location
+                // Imported before locations or weather were supported: add them, keep everything else.
+                if var existing = entry(item.entry.id),
+                   (existing.location == nil && item.entry.location != nil) || (existing.weather == nil && item.entry.weather != nil) {
+                    if existing.location == nil, let location = item.entry.location { existing.location = location; report.locationsAdded += 1 }
+                    if existing.weather == nil, let weather = item.entry.weather { existing.weather = weather; report.weatherAdded += 1 }
                     save(existing)
-                    report.locationsAdded += 1
                 } else {
                     report.skipped += 1
                 }

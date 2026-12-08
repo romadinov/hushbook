@@ -6,8 +6,10 @@ struct SyncChanges: Sendable {
     var entries: Set<UUID> = []
     var deletedEntries: Set<UUID> = []
     var photos: Set<UUID> = []
+    var streaks: Set<UUID> = []
+    var deletedStreaks: Set<UUID> = []
     var vault = false
-    var isEmpty: Bool { entries.isEmpty && deletedEntries.isEmpty && photos.isEmpty && !vault }
+    var isEmpty: Bool { entries.isEmpty && deletedEntries.isEmpty && photos.isEmpty && streaks.isEmpty && deletedStreaks.isEmpty && !vault }
 }
 
 /// iCloud sync via CKSyncEngine. Works entirely on ciphertext, so it keeps syncing while the diary is locked.
@@ -16,6 +18,7 @@ struct SyncChanges: Sendable {
 ///   Entry  "entry-<uuid>"   payload (sealed JSON), modified
 ///   Photo  "photo-<uuid>"   asset (sealed JPEG)
 ///   Audio  "audio-<uuid>"   asset (sealed M4A)
+///   Entry  "streak-<uuid>"  payload (sealed streak), modified; the Entry record type, so no new schema is needed
 final class CloudSync: CKSyncEngineDelegate, @unchecked Sendable {
     static let containerID = "iCloud.com.romadinov.hushbook"
     let zoneID = CKRecordZone.ID(zoneName: "Diary", ownerName: CKCurrentUserDefaultName)
@@ -112,6 +115,7 @@ final class CloudSync: CKSyncEngineDelegate, @unchecked Sendable {
                 case .entry(let id): store.deleteEntry(id); result.deletedEntries.insert(id)
                 case .photo(let id): store.deletePhoto(id)
                 case .audio(let id): store.deleteAudio(id)
+                case .streak(let id): store.deleteStreak(id); result.deletedStreaks.insert(id)
                 default: break
                 }
             }
@@ -201,14 +205,25 @@ final class CloudSync: CKSyncEngineDelegate, @unchecked Sendable {
             let r = record("Audio")
             r["asset"] = CKAsset(fileURL: url)
             return r
+        case .streak(let uuid):
+            guard let env = store.streakEnvelope(uuid) else { return nil }
+            let r = record("Entry")
+            r["payload"] = env.sealed
+            r["modified"] = env.modified
+            return r
         case .unknown:
             return nil
         }
     }
 
     private func localWins(over server: CKRecord) -> Bool {
-        guard case .entry(let id) = RecordName.parse(server.recordID.recordName),
-              let local = store.envelope(id) else { return false }
+        let local: EntryEnvelope?
+        switch RecordName.parse(server.recordID.recordName) {
+        case .entry(let id): local = store.envelope(id)
+        case .streak(let id): local = store.streakEnvelope(id)
+        default: return false
+        }
+        guard let local else { return false }
         let remote = server["modified"] as? Date ?? .distantPast
         return local.modified > remote
     }
@@ -228,6 +243,15 @@ final class CloudSync: CKSyncEngineDelegate, @unchecked Sendable {
             } else {
                 store.saveEnvelope(EntryEnvelope(modified: modified, sealed: sealed), id: id)
                 result.entries.insert(id)
+            }
+        case .streak(let id):
+            guard let sealed = record["payload"] as? Data else { return }
+            let modified = record["modified"] as? Date ?? .distantPast
+            if let local = store.streakEnvelope(id), local.modified > modified {
+                enqueueSave(record.recordID.recordName)
+            } else {
+                store.saveStreakEnvelope(EntryEnvelope(modified: modified, sealed: sealed), id: id)
+                result.streaks.insert(id)
             }
         case .photo(let id):
             guard let url = (record["asset"] as? CKAsset)?.fileURL else { return }

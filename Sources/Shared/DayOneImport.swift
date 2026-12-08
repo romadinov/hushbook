@@ -9,11 +9,12 @@ enum DayOneImport {
     struct Item { let entry: Entry; let photos: [Photo] }
 
     struct Report {
-        var imported = 0, skipped = 0, photos = 0, missingPhotos = 0, locationsAdded = 0
+        var imported = 0, skipped = 0, photos = 0, missingPhotos = 0, locationsAdded = 0, weatherAdded = 0
         var summary: String {
             var s = "Imported \(imported) entr\(imported == 1 ? "y" : "ies") and \(photos) photo\(photos == 1 ? "" : "s")."
             if skipped > 0 { s += " \(skipped) were already in Hushbook." }
             if locationsAdded > 0 { s += " Added locations to \(locationsAdded) earlier imports." }
+            if weatherAdded > 0 { s += " Added weather to \(weatherAdded) earlier imports." }
             if missingPhotos > 0 { s += " \(missingPhotos) photo\(missingPhotos == 1 ? "" : "s") weren't in the export." }
             return s
         }
@@ -70,6 +71,7 @@ enum DayOneImport {
         entry.starred = raw["starred"] as? Bool ?? false
         entry.photoIDs = photos.map(\.id)
         entry.location = location(raw["location"] as? [String: Any])
+        entry.weather = weather(raw["weather"] as? [String: Any])
         return Item(entry: entry, photos: photos)
     }
 
@@ -80,6 +82,16 @@ enum DayOneImport {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         return EntryLocation(latitude: lat, longitude: lon, name: raw["placeName"] as? String,
                              locality: locality.isEmpty ? nil : locality, country: raw["country"] as? String)
+    }
+
+    /// Day One's `weather`: temperatureCelsius, conditionsDescription, weatherCode, relativeHumidity (percent), windSpeedKPH.
+    private static func weather(_ raw: [String: Any]?) -> EntryWeather? {
+        guard let raw, let celsius = (raw["temperatureCelsius"] as? NSNumber)?.doubleValue else { return nil }
+        let code = (raw["weatherCode"] as? String ?? "").lowercased()
+        return EntryWeather(celsius: celsius, condition: raw["conditionsDescription"] as? String ?? "",
+                            symbol: EntryWeather.symbol(dayOneCode: code),
+                            humidity: (raw["relativeHumidity"] as? NSNumber).map { $0.doubleValue / 100 },
+                            windKPH: (raw["windSpeedKPH"] as? NSNumber)?.doubleValue)
     }
 
     /// Day One stores Markdown with escaped punctuation and inline media links; Hushbook keeps plain text.
