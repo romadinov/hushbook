@@ -4,6 +4,7 @@ import SwiftUI
 struct StreaksView: View {
     @Environment(DiaryStore.self) private var store
     @State private var editing: Streak?
+    @State private var showing: Streak?
     @State private var toStartOver: Streak?
     @State private var toDelete: Streak?
 
@@ -25,7 +26,7 @@ struct StreaksView: View {
                             ForEach(store.streaks) { streak in
                                 StreakCard(streak: streak, now: context.date) { store.toggleMark(streak, on: context.date) }
                                     .contentShape(RoundedRectangle(cornerRadius: 16))
-                                    .onTapGesture { editing = streak }
+                                    .onTapGesture { showing = streak }
                                     .contextMenu { menu(streak) }
                                     .overlay(alignment: .topTrailing) {
                                         Menu { menu(streak) } label: { Image(systemName: "ellipsis.circle").font(.title3) }
@@ -48,6 +49,15 @@ struct StreaksView: View {
                 }
             }
         }
+        .sheet(item: $showing) { streak in StreakDetail(id: streak.id) }
+        #if DEBUG
+        .task {   // HUSHBOOK_DEMO_OPEN=<name>: open that streak's screen in a demo diary
+            if let name = ProcessInfo.processInfo.environment["HUSHBOOK_DEMO_OPEN"], DiaryStore.demoScreen != nil {
+                try? await Task.sleep(for: .seconds(1))
+                showing = store.streaks.first { $0.name == name }
+            }
+        }
+        #endif
         .sheet(item: $editing) { streak in
             StreakEditor(streak: streak, isNew: !store.streaks.contains { $0.id == streak.id }) { store.save($0) }
         }
@@ -213,5 +223,157 @@ private struct StreakEditor: View {
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 380)
         #endif
+    }
+}
+
+/// One streak: its count and savings above its own calendar. For a streak that counts marked days, tapping a day
+/// marks or unmarks it.
+private struct StreakDetail: View {
+    @Environment(DiaryStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let id: UUID
+    @State private var editing: Streak?
+    @State private var confirmStartOver = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            if let streak = store.streaks.first(where: { $0.id == id }) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        summary(streak)
+                        Text(streak.countsMarkedDays ? "Tap a day to mark it, or tap again to unmark it."
+                                                     : "Every day since the start counts. To pick days yourself, choose Edit and set Counts to Marked days.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        LazyVStack(alignment: .leading, spacing: 28) {
+                            ForEach(months(streak), id: \.self) { month in
+                                StreakMonth(month: month, streak: streak) { store.toggleMark(streak, on: $0) }
+                            }
+                        }
+                    }
+                    .padding(20)
+                }
+                .navigationTitle(streak.name)
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button { editing = streak } label: { Label("Edit…", systemImage: "pencil") }
+                            Button { confirmStartOver = true } label: { Label("Start Over…", systemImage: "arrow.counterclockwise") }
+                            Divider()
+                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete…", systemImage: "trash") }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                }
+                .sheet(item: $editing) { s in StreakEditor(streak: s, isNew: false) { store.save($0) } }
+                .confirmationDialog("Start this streak over?", isPresented: $confirmStartOver, titleVisibility: .visible) {
+                    Button("Start Over Today", role: .destructive) { var s = streak; s.startOver(); store.save(s) }
+                } message: {
+                    Text("The current run is kept in its history and still counts toward the total saved.")
+                }
+                .confirmationDialog("Delete this streak?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete Streak", role: .destructive) { store.delete(streak); dismiss() }
+                }
+            } else {
+                ContentUnavailableView("Streak Deleted", systemImage: "flame")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 640)
+        #endif
+    }
+
+    private func summary(_ streak: Streak) -> some View {
+        let days = streak.days()
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(streak.name, systemImage: streak.symbol).font(.headline).foregroundStyle(Theme.accent)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(days, format: .number).font(.system(size: 52, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(days == 1 ? "day" : "days").font(.title2).foregroundStyle(.secondary)
+            }
+            if let savings = streak.savings {
+                let money = FloatingPointFormatStyle<Double>.Currency(code: savings.currency).precision(.fractionLength(0...2))
+                Text("Saved \(NSDecimalNumber(decimal: streak.saved()).doubleValue, format: money)")
+                    .font(.title2.weight(.semibold))
+                if !streak.past.isEmpty {
+                    Text("\(NSDecimalNumber(decimal: streak.savedInTotal()).doubleValue, format: money) in total")
+                        .foregroundStyle(.secondary)
+                }
+                if let next = streak.daysToNextSaving {
+                    Text("Next \(NSDecimalNumber(decimal: savings.amount).doubleValue, format: money) after \(next) more \(streak.countsMarkedDays ? "marked " : "")day\(next == 1 ? "" : "s")")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Text("\(streak.countsMarkedDays ? "Counting from" : "Since") \(streak.start, format: .dateTime.day().month(.abbreviated).year())")
+                if !streak.past.isEmpty { Spacer(); Text("Best \(streak.best()) days") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Newest month first, back to the streak's first day.
+    private func months(_ streak: Streak) -> [Date] {
+        let cal = Calendar.current
+        let first = cal.dateInterval(of: .month, for: streak.earliestDay)!.start
+        var m = cal.dateInterval(of: .month, for: .now)!.start
+        var list: [Date] = []
+        while m >= first, list.count < 240 {
+            list.append(m)
+            m = cal.date(byAdding: .month, value: -1, to: m)!
+        }
+        return list
+    }
+}
+
+private struct StreakMonth: View {
+    let month: Date
+    let streak: Streak
+    let onToggle: (Date) -> Void
+
+    var body: some View {
+        let cal = Calendar.current
+        let count = cal.range(of: .day, in: .month, for: month)!.count
+        let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
+        let symbols = cal.veryShortWeekdaySymbols
+        let ordered = Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
+        let dates = (0..<count).map { cal.date(byAdding: .day, value: $0, to: month)! }
+        let counted = dates.filter { streak.counts($0) }.count
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.bold())
+                Spacer()
+                if counted > 0 { Text("\(counted) day\(counted == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary) }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+                ForEach(ordered.indices, id: \.self) { i in
+                    Text(ordered[i]).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                ForEach(7..<(7 + lead + count), id: \.self) { slot in
+                    let day = slot - 7 - lead
+                    if day < 0 {
+                        Color.clear.frame(height: 40)
+                    } else {
+                        let date = dates[day]
+                        let on = streak.counts(date)
+                        let future = date > .now
+                        ZStack {
+                            if on { Circle().fill(Theme.accent) }
+                            else if cal.isDateInToday(date) { Circle().stroke(Theme.accent, lineWidth: 1.5) }
+                            Text("\(day + 1)")
+                                .font(.subheadline.weight(on ? .bold : .regular))
+                                .foregroundStyle(on ? Color.white : future ? Color.secondary.opacity(0.5) : Color.primary)
+                        }
+                        .frame(width: 40, height: 40)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if streak.countsMarkedDays && !future { onToggle(date) } }
+                    }
+                }
+            }
+        }
     }
 }
