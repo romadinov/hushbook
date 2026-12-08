@@ -98,6 +98,15 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
 
     func isMarked(_ date: Date) -> Bool { marks?.contains(Self.dayKey(date)) ?? false }
 
+    /// Whether `date` counts for this streak: a marked day, or a day of the current or an earlier run.
+    func counts(_ date: Date, now: Date = .now) -> Bool {
+        let key = Self.dayKey(date)
+        guard key <= Self.dayKey(now) else { return false }
+        if countsMarkedDays { return isMarked(date) }
+        if key >= Self.dayKey(start) { return true }
+        return past.contains { key >= Self.dayKey($0.start) && key < Self.dayKey($0.end) }
+    }
+
     mutating func toggleMark(_ date: Date) {
         var set = marks ?? []
         let key = Self.dayKey(date)

@@ -224,6 +224,7 @@ private struct MonthGrid: View {
     var body: some View {
         let cal = Calendar.current
         let marked = store.markedStreaks
+        let streaks = store.streaks
         let count = cal.range(of: .day, in: .month, for: month)!.count
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
         let symbols = cal.veryShortWeekdaySymbols
@@ -241,7 +242,7 @@ private struct MonthGrid: View {
                         Color.clear.frame(height: 40)
                     } else {
                         let date = cal.date(byAdding: .day, value: day - 1, to: month)!
-                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: marked.filter { $0.isMarked(date) }.map(\.symbol))
+                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: streaks.filter { $0.counts(date) }.map(\.symbol))
                             .onTapGesture { if days[date] != nil { onSelectDay(date) } }
                             .contextMenu {
                                 // Mark the day for streaks that count marked days.
@@ -264,7 +265,7 @@ private struct DayCell: View {
     let day: Int
     let date: Date
     let entries: [Entry]
-    var marks: [String] = []   // symbols of the streaks this day is marked for
+    var marks: [String] = []   // symbols of the streaks this day counts for
 
     var body: some View {
         let photo = entries.lazy.compactMap(\.photoIDs.first).first
