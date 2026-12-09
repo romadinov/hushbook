@@ -7,6 +7,8 @@ struct StreaksView: View {
     @State private var showing: Streak?
     @State private var toStartOver: Streak?
     @State private var toDelete: Streak?
+    @State private var editingTill: Streak?
+    @State private var tillToDelete: Streak?
 
     var body: some View {
         Group {
@@ -14,32 +16,47 @@ struct StreaksView: View {
                 ContentUnavailableView {
                     Label("No Streaks", systemImage: "flame")
                 } description: {
-                    Text("Count days in a row, and the money they save.")
+                    Text("Count days in a row and the money they save, or the days till a date.")
                 } actions: {
                     Button("Add Streak") { editing = newStreak() }.buttonStyle(.borderedProminent)
+                    Button("Add Days Till") { editingTill = newDaysTill() }.buttonStyle(.bordered)
                 }
             } else {
                 // Redraws at midnight, when the day counts change.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
+                    let streaks = store.streaks.filter { !$0.isDaysTill }
+                    let tills = store.streaks.filter(\.isDaysTill)
+                        .sorted { ($0.daysLeft(on: context.date) ?? .max, $0.name) < ($1.daysLeft(on: context.date) ?? .max, $1.name) }
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
-                            ForEach(store.streaks) { streak in
-                                StreakCard(streak: streak, now: context.date) { store.toggleMark(streak, on: context.date) }
-                                    .contentShape(RoundedRectangle(cornerRadius: 16))
-                                    .onTapGesture { showing = streak }
-                                    .contextMenu { menu(streak) }
-                                    .overlay(alignment: .topTrailing) {
-                                        Menu { menu(streak) } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-                                            .menuStyle(.button).buttonStyle(.borderless).fixedSize().padding(12)
-                                    }
+                        VStack(alignment: .leading, spacing: 14) {
+                            if !tills.isEmpty { Text("Streaks").font(.title2.bold()) }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+                                ForEach(streaks) { streak in
+                                    StreakCard(streak: streak, now: context.date) { store.toggleMark(streak, on: context.date) }
+                                        .contentShape(RoundedRectangle(cornerRadius: 16))
+                                        .onTapGesture { showing = streak }
+                                        .contextMenu { menu(streak) }
+                                        .overlay(alignment: .topTrailing) {
+                                            Menu { menu(streak) } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                                                .menuStyle(.button).buttonStyle(.borderless).fixedSize().padding(12)
+                                        }
+                                }
+                                addCard("Add Streak", height: 120) { editing = newStreak() }
                             }
-                            Button { editing = newStreak() } label: {
-                                Label("Add Streak", systemImage: "plus")
-                                    .frame(maxWidth: .infinity, minHeight: 120)
-                                    .background(RoundedRectangle(cornerRadius: 16).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6])))
+                            Text("Days Till").font(.title2.bold()).padding(.top, 14)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
+                                ForEach(tills) { till in
+                                    DaysTillCard(till: till, now: context.date)
+                                        .contentShape(RoundedRectangle(cornerRadius: 16))
+                                        .onTapGesture { editingTill = till }
+                                        .contextMenu { tillMenu(till) }
+                                        .overlay(alignment: .topTrailing) {
+                                            Menu { tillMenu(till) } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                                                .menuStyle(.button).buttonStyle(.borderless).fixedSize().padding(12)
+                                        }
+                                }
+                                addCard("Add Days Till", height: 100) { editingTill = newDaysTill() }
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Theme.accent)
                         }
                         .padding(16)
                         #if os(iOS)
@@ -48,6 +65,15 @@ struct StreaksView: View {
                     }
                 }
             }
+        }
+        .sheet(item: $editingTill) { till in
+            DaysTillEditor(till: till, isNew: !store.streaks.contains { $0.id == till.id }) { store.save($0) }
+        }
+        .confirmationDialog("Delete this countdown?", isPresented: Binding(get: { tillToDelete != nil }, set: { if !$0 { tillToDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let tillToDelete { store.delete(tillToDelete) } }
+        } message: {
+            Text("It is deleted on all your devices.")
         }
         .sheet(item: $showing) { streak in StreakDetail(id: streak.id) }
         #if DEBUG
@@ -82,6 +108,28 @@ struct StreaksView: View {
         Button { toStartOver = streak } label: { Label("Start Over…", systemImage: "arrow.counterclockwise") }
         Divider()
         Button(role: .destructive) { toDelete = streak } label: { Label("Delete…", systemImage: "trash") }
+    }
+
+    @ViewBuilder private func tillMenu(_ till: Streak) -> some View {
+        Button { editingTill = till } label: { Label("Edit…", systemImage: "pencil") }
+        Divider()
+        Button(role: .destructive) { tillToDelete = till } label: { Label("Delete…", systemImage: "trash") }
+    }
+
+    private func addCard(_ title: String, height: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus")
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background(RoundedRectangle(cornerRadius: 16).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6])))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.accent)
+    }
+
+    private func newDaysTill() -> Streak {
+        let cal = Calendar.current
+        return Streak(symbol: "calendar", counting: .daysTill,
+                      target: cal.date(byAdding: .day, value: 30, to: cal.startOfDay(for: .now))!)
     }
 
     private func newStreak() -> Streak {
@@ -135,6 +183,90 @@ private struct StreakCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// Days left till a date: "12 days", "Today", or "3 days ago" once it has passed.
+private struct DaysTillCard: View {
+    let till: Streak
+    let now: Date
+
+    var body: some View {
+        let left = till.daysLeft(on: now) ?? 0
+        VStack(alignment: .leading, spacing: 8) {
+            Label(till.name.isEmpty ? "Days Till" : till.name, systemImage: till.symbol)
+                .font(.headline)
+                .foregroundStyle(Theme.accent)
+                .padding(.trailing, 30)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if left == 0 {
+                    Text("Today").font(.system(size: 40, weight: .bold, design: .rounded))
+                } else {
+                    Text(abs(left), format: .number).font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(abs(left) == 1 ? "day" : "days").font(.title3).foregroundStyle(.secondary)
+                    if left < 0 { Text("ago").font(.title3).foregroundStyle(.secondary) }
+                }
+            }
+            if let next = till.nextTarget(after: now) {
+                HStack(spacing: 4) {
+                    Text(next, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
+                    if till.yearly == true { Image(systemName: "repeat").imageScale(.small) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.accent.opacity(left < 0 ? 0.04 : 0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private struct DaysTillEditor: View {
+    @State var till: Streak
+    let isNew: Bool
+    let onSave: (Streak) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    static let symbols = ["calendar", "gift", "airplane", "birthday.cake", "heart", "star", "flag.checkered", "graduationcap", "house", "sun.max"]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name", text: $till.name)
+                    Picker("Symbol", selection: $till.symbol) {
+                        ForEach(Self.symbols, id: \.self) { Image(systemName: $0).tag($0) }
+                    }
+                }
+                Section {
+                    DatePicker("Date", selection: Binding(get: { till.target ?? .now }, set: { till.target = Calendar.current.startOfDay(for: $0) }),
+                               displayedComponents: .date)
+                    Toggle("Every year", isOn: Binding(get: { till.yearly == true }, set: { till.yearly = $0 ? true : nil }))
+                } footer: {
+                    if let left = till.daysLeft() {
+                        Text(left == 0 ? "That's today." : left > 0 ? "\(left) day\(left == 1 ? "" : "s") to go." : "That was \(-left) day\(left == -1 ? "" : "s") ago.")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(isNew ? "New Days Till" : "Edit Days Till")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isNew ? "Add" : "Save") {
+                        var t = till
+                        t.name = t.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onSave(t)
+                        dismiss()
+                    }
+                    .disabled(till.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 280)
+        #endif
     }
 }
 

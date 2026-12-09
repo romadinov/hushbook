@@ -242,7 +242,7 @@ private struct MonthGrid: View {
                         Color.clear.frame(height: 40)
                     } else {
                         let date = cal.date(byAdding: .day, value: day - 1, to: month)!
-                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: streaks.filter { $0.counts(date) }.map(\.symbol))
+                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: streaks.filter { $0.counts(date) || $0.isTarget(date) }.map(\.symbol))
                             .onTapGesture { if days[date] != nil { onSelectDay(date) } }
                             .contextMenu {
                                 // Mark the day for streaks that count marked days.

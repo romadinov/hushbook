@@ -28,6 +28,9 @@ extension DiaryStore {
             for ago in [0, 1, 3, 5, 8, 9, 12] { run.toggleMark(day(ago)) }
             run.savings = .init(amount: 10, everyDays: 1, currency: "AUD")
             save(run)
+            let ahead = { (n: Int) in Calendar.current.date(byAdding: .day, value: n, to: Calendar.current.startOfDay(for: .now))! }
+            save(Streak(name: "Holiday", symbol: "airplane", counting: .daysTill, target: ahead(23)))
+            save(Streak(name: "Anna's birthday", symbol: "birthday.cake", counting: .daysTill, target: ahead(-300), yearly: true))
             print("demo streaks: Pt \(pt.days()) days, \(pt.saved()) saved; Morning run \(run.days()) marked days, \(run.saved()) saved")
         }
         guard saved.isEmpty else { return }

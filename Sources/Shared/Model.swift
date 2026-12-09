@@ -62,8 +62,9 @@ struct AudioNote: Codable, Identifiable, Hashable, Sendable {
 
 /// Something counted in days (e.g. "Pt"), optionally with the money it saves. Sealed and synced like an entry.
 /// It counts either every day since its start, or only the days marked for it (from the calendar, an entry or its card).
+/// A "days till" counts down to a date instead (`counting == .daysTill`, `target`), optionally every year.
 struct Streak: Codable, Identifiable, Hashable, Sendable {
-    enum Counting: String, Codable, Sendable { case everyDay, markedDays }
+    enum Counting: String, Codable, Sendable { case everyDay, markedDays, daysTill }
 
     /// An earlier run, ended by starting over.
     struct Run: Codable, Hashable, Sendable {
@@ -88,8 +89,41 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
     var modified = Date()
     var counting: Counting?   // nil: every day (streaks saved before marked days existed decode)
     var marks: Set<String>?   // marked days as "yyyy-MM-dd" in the local calendar
+    var target: Date?         // days till: the day counted down to
+    var yearly: Bool?         // days till: the same day every year (a birthday)
 
     var countsMarkedDays: Bool { counting == .markedDays }
+    var isDaysTill: Bool { counting == .daysTill }
+
+    /// Days till: the day counted down to, from today. A yearly one moves to next year once its day has passed.
+    func nextTarget(after now: Date = .now) -> Date? {
+        guard let target else { return nil }
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: target)
+        guard yearly == true else { return day }
+        let today = cal.startOfDay(for: now)
+        let md = cal.dateComponents([.month, .day], from: day)
+        return cal.nextDate(after: cal.date(byAdding: .day, value: -1, to: today)!, matching: md,
+                            matchingPolicy: .nextTimePreservingSmallerComponents) ?? day
+    }
+
+    /// Days till: days left until the target (0 on the day, negative once it has passed).
+    func daysLeft(on now: Date = .now) -> Int? {
+        guard let next = nextTarget(after: now) else { return nil }
+        let cal = Calendar.current
+        return cal.dateComponents([.day], from: cal.startOfDay(for: now), to: next).day
+    }
+
+    /// Days till: whether `date` is the day counted down to (every year's, for a yearly one).
+    func isTarget(_ date: Date) -> Bool {
+        guard isDaysTill, let target else { return false }
+        if yearly == true {
+            let cal = Calendar.current
+            let (a, b) = (cal.dateComponents([.month, .day], from: target), cal.dateComponents([.month, .day], from: date))
+            return a.month == b.month && a.day == b.day && date >= cal.startOfDay(for: target)
+        }
+        return Self.dayKey(date) == Self.dayKey(target)
+    }
 
     static func dayKey(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
@@ -101,7 +135,7 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
     /// Whether `date` counts for this streak: a marked day, or a day of the current or an earlier run.
     func counts(_ date: Date, now: Date = .now) -> Bool {
         let key = Self.dayKey(date)
-        guard key <= Self.dayKey(now) else { return false }
+        guard !isDaysTill, key <= Self.dayKey(now) else { return false }
         if countsMarkedDays { return isMarked(date) }
         if key >= Self.dayKey(start) { return true }
         return past.contains { key >= Self.dayKey($0.start) && key < Self.dayKey($0.end) }
