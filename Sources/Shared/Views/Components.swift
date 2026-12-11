@@ -225,6 +225,7 @@ private struct MonthGrid: View {
         let cal = Calendar.current
         let marked = store.markedStreaks
         let streaks = store.streaks
+        let today = DayClock.shared.now   // redraws when the day changes
         let count = cal.range(of: .day, in: .month, for: month)!.count
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
         let symbols = cal.veryShortWeekdaySymbols
@@ -242,11 +243,11 @@ private struct MonthGrid: View {
                         Color.clear.frame(height: 40)
                     } else {
                         let date = cal.date(byAdding: .day, value: day - 1, to: month)!
-                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: streaks.filter { $0.counts(date) || $0.isTarget(date) }.map(\.symbol))
+                        DayCell(day: day, date: date, entries: days[date] ?? [], marks: streaks.filter { $0.counts(date, now: today) || $0.isTarget(date) }.map(\.symbol))
                             .onTapGesture { if days[date] != nil { onSelectDay(date) } }
                             .contextMenu {
                                 // Mark the day for streaks that count marked days.
-                                if !marked.isEmpty && date <= .now {
+                                if !marked.isEmpty && date <= today {
                                     ForEach(marked) { streak in
                                         Toggle(isOn: Binding(get: { streak.isMarked(date) }, set: { _ in store.toggleMark(streak, on: date) })) {
                                             Label(streak.name, systemImage: streak.symbol)

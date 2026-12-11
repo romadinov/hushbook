@@ -22,11 +22,11 @@ struct StreaksView: View {
                     Button("Add Days Till") { editingTill = newDaysTill() }.buttonStyle(.bordered)
                 }
             } else {
-                // Redraws at midnight, when the day counts change.
-                TimelineView(.periodic(from: .now, by: 60)) { context in
+                // Redraws when the day changes (midnight, or the app coming back in the morning).
+                let context = Today(date: DayClock.shared.now)
+                Group {
                     let streaks = store.streaks.filter { !$0.isDaysTill }
-                    let tills = store.streaks.filter(\.isDaysTill)
-                        .sorted { ($0.daysLeft(on: context.date) ?? .max, $0.name) < ($1.daysLeft(on: context.date) ?? .max, $1.name) }
+                    let tills = daysTill(on: context.date)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             if !tills.isEmpty { Text("Streaks").font(.title2.bold()) }
@@ -126,6 +126,14 @@ struct StreaksView: View {
         .foregroundStyle(Theme.accent)
     }
 
+    /// Soonest first.
+    private func daysTill(on now: Date) -> [Streak] {
+        store.streaks.filter(\.isDaysTill).sorted { a, b in
+            let (x, y) = (a.daysLeft(on: now) ?? Int.max, b.daysLeft(on: now) ?? Int.max)
+            return x != y ? x < y : a.name < b.name
+        }
+    }
+
     private func newDaysTill() -> Streak {
         let cal = Calendar.current
         return Streak(symbol: "calendar", counting: .daysTill,
@@ -136,6 +144,8 @@ struct StreaksView: View {
         Streak(start: Calendar.current.startOfDay(for: .now))
     }
 }
+
+private struct Today { let date: Date }
 
 private struct StreakCard: View {
     let streak: Streak
@@ -172,6 +182,7 @@ private struct StreakCard: View {
                 .buttonStyle(.bordered)
                 .tint(Theme.accent)
             }
+            if streak.weekly == true { WeekLine(streak: streak, now: now) }
             HStack {
                 if !streak.countsMarkedDays { Text("Since \(streak.start, format: .dateTime.day().month(.abbreviated).year())") }
                 Spacer()
@@ -270,6 +281,25 @@ private struct DaysTillEditor: View {
     }
 }
 
+/// "3 this week · 2 days till next week"
+private struct WeekLine: View {
+    let streak: Streak
+    let now: Date
+
+    var body: some View {
+        let done = streak.daysThisWeek(on: now)
+        let left = Streak.daysTillNextWeek(from: now)
+        HStack(spacing: 6) {
+            Image(systemName: "calendar.badge.clock")
+            Text("\(done) this week")
+            Text("·")
+            Text("\(left) day\(left == 1 ? "" : "s") till next week")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}
+
 private struct StreakEditor: View {
     @State var streak: Streak
     let isNew: Bool
@@ -315,6 +345,11 @@ private struct StreakEditor: View {
                     Text(streak.countsMarkedDays
                          ? "Counts the days you mark: tap them in the streak's calendar, use Mark Today, or mark them from an entry's menu."
                          : "Counts every day since the start, until you start over.")
+                }
+                Section {
+                    Toggle("Show this week", isOn: Binding(get: { streak.weekly == true }, set: { streak.weekly = $0 ? true : nil }))
+                } footer: {
+                    Text("Shows the days counted this week and the days till next week begins.")
                 }
                 Section {
                     Toggle("Count money saved", isOn: $tracksMoney)
@@ -371,16 +406,17 @@ private struct StreakDetail: View {
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)!.start
 
     var body: some View {
+        let today = DayClock.shared.now   // redraws when the day changes
         NavigationStack {
             if let streak = store.streaks.first(where: { $0.id == id }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        summary(streak)
+                        summary(streak, now: today)
                         Text(streak.countsMarkedDays ? "Tap a day to mark it, or tap again to unmark it."
                                                      : "Every day since the start counts. To pick days yourself, choose Edit and set Counts to Marked days.")
                             .font(.footnote).foregroundStyle(.secondary)
                         monthBar
-                        StreakMonth(month: month, streak: streak) { store.toggleMark(streak, on: $0) }
+                        StreakMonth(month: month, streak: streak, today: today) { store.toggleMark(streak, on: $0) }
                             .id(month)
                     }
                     .padding(20)
@@ -418,8 +454,8 @@ private struct StreakDetail: View {
         #endif
     }
 
-    private func summary(_ streak: Streak) -> some View {
-        let days = streak.days()
+    private func summary(_ streak: Streak, now: Date) -> some View {
+        let days = streak.days(on: now)
         return VStack(alignment: .leading, spacing: 8) {
             Label(streak.name, systemImage: streak.symbol).font(.headline).foregroundStyle(Theme.accent)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -428,10 +464,10 @@ private struct StreakDetail: View {
             }
             if let savings = streak.savings {
                 let money = FloatingPointFormatStyle<Double>.Currency(code: savings.currency).precision(.fractionLength(0...2))
-                Text("Saved \(NSDecimalNumber(decimal: streak.saved()).doubleValue, format: money)")
+                Text("Saved \(NSDecimalNumber(decimal: streak.saved(on: now)).doubleValue, format: money)")
                     .font(.title2.weight(.semibold))
                 if !streak.past.isEmpty {
-                    Text("\(NSDecimalNumber(decimal: streak.savedInTotal()).doubleValue, format: money) in total")
+                    Text("\(NSDecimalNumber(decimal: streak.savedInTotal(on: now)).doubleValue, format: money) in total")
                         .foregroundStyle(.secondary)
                 }
                 if let next = streak.daysToNextSaving {
@@ -439,9 +475,10 @@ private struct StreakDetail: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            if streak.weekly == true { WeekLine(streak: streak, now: now) }
             HStack {
                 if !streak.countsMarkedDays { Text("Since \(streak.start, format: .dateTime.day().month(.abbreviated).year())") }
-                if !streak.past.isEmpty { Spacer(); Text("Best \(streak.best()) days") }
+                if !streak.past.isEmpty { Spacer(); Text("Best \(streak.best(on: now)) days") }
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -450,7 +487,7 @@ private struct StreakDetail: View {
     /// ‹ month › and Today: any month back, none after this one.
     private var monthBar: some View {
         let cal = Calendar.current
-        let current = cal.dateInterval(of: .month, for: .now)!.start
+        let current = cal.dateInterval(of: .month, for: DayClock.shared.now)!.start
         return HStack(spacing: 16) {
             Button { month = cal.date(byAdding: .month, value: -1, to: month)! } label: { Image(systemName: "chevron.left") }
                 .keyboardShortcut(.leftArrow, modifiers: [])
@@ -468,6 +505,7 @@ private struct StreakDetail: View {
 private struct StreakMonth: View {
     let month: Date
     let streak: Streak
+    let today: Date
     let onToggle: (Date) -> Void
 
     var body: some View {
@@ -477,7 +515,7 @@ private struct StreakMonth: View {
         let symbols = cal.veryShortWeekdaySymbols
         let ordered = Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
         let dates = (0..<count).map { cal.date(byAdding: .day, value: $0, to: month)! }
-        let counted = dates.filter { streak.counts($0) }.count
+        let counted = dates.filter { streak.counts($0, now: today) }.count
         VStack(alignment: .leading, spacing: 10) {
             Text(counted == 0 ? "No days this month" : "\(counted) day\(counted == 1 ? "" : "s") this month")
                 .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity)
@@ -491,11 +529,11 @@ private struct StreakMonth: View {
                         Color.clear.frame(height: 40)
                     } else {
                         let date = dates[day]
-                        let on = streak.counts(date)
-                        let future = date > .now
+                        let on = streak.counts(date, now: today)
+                        let future = date > today
                         ZStack {
                             if on { Circle().fill(Theme.accent) }
-                            else if cal.isDateInToday(date) { Circle().stroke(Theme.accent, lineWidth: 1.5) }
+                            else if cal.isDate(date, inSameDayAs: today) { Circle().stroke(Theme.accent, lineWidth: 1.5) }
                             Text("\(day + 1)")
                                 .font(.subheadline.weight(on ? .bold : .regular))
                                 .foregroundStyle(on ? Color.white : future ? Color.secondary.opacity(0.5) : Color.primary)

@@ -27,6 +27,7 @@ extension DiaryStore {
             var run = Streak(name: "Morning run", symbol: "figure.walk", start: day(20), counting: .markedDays)
             for ago in [0, 1, 3, 5, 8, 9, 12] { run.toggleMark(day(ago)) }
             run.savings = .init(amount: 10, everyDays: 1, currency: "AUD")
+            run.weekly = true
             save(run)
             let ahead = { (n: Int) in Calendar.current.date(byAdding: .day, value: n, to: Calendar.current.startOfDay(for: .now))! }
             save(Streak(name: "Holiday", symbol: "airplane", counting: .daysTill, target: ahead(23)))

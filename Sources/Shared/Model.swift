@@ -91,6 +91,21 @@ struct Streak: Codable, Identifiable, Hashable, Sendable {
     var marks: Set<String>?   // marked days as "yyyy-MM-dd" in the local calendar
     var target: Date?         // days till: the day counted down to
     var yearly: Bool?         // days till: the same day every year (a birthday)
+    var weekly: Bool?         // also show the days counted this week and the days till next week
+
+    /// Days counted this week (Monday or Sunday first, as the calendar has it), up to today.
+    func daysThisWeek(on now: Date = .now) -> Int {
+        let cal = Calendar.current
+        guard let week = cal.dateInterval(of: .weekOfYear, for: now) else { return 0 }
+        return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: week.start) }.filter { counts($0, now: now) }.count
+    }
+
+    /// Days left before next week begins: 1 on the last day of the week.
+    static func daysTillNextWeek(from now: Date = .now) -> Int {
+        let cal = Calendar.current
+        guard let week = cal.dateInterval(of: .weekOfYear, for: now) else { return 0 }
+        return cal.dateComponents([.day], from: cal.startOfDay(for: now), to: week.end).day ?? 0
+    }
 
     var countsMarkedDays: Bool { counting == .markedDays }
     var isDaysTill: Bool { counting == .daysTill }
